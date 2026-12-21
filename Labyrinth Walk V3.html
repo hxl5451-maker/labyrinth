@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Labyrinth walk</title>
+<meta name="claude:search" content="A playable first-person walking labyrinth in the browser or on a phone, sized to a room you set. Use a phone as a Cardboard-style headset with gyro look and step-to-walk, hold it up as a window, or walk your real room with Android AR tracking. Walk a single winding path between tall hedges or low stone walls to the center and back out, with synthesized rain and 3D-positioned birdsong. Works with keyboard and mouse, phone touch controls, and WebXR headsets. A meditative maze walk, like a room-scale VR labyrinth prototype.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Marcellus&display=swap" rel="stylesheet">
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+<style>
+:root{color-scheme:dark;--ink:#eef2ea;--mute:#b9c6b3;--panel:rgba(16,26,18,.84);--line:rgba(238,242,234,.16);--acc:#f4d35e}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#1b2a1e;color:var(--ink);font:15px/1.45 Figtree,system-ui,sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+h1,h2{font-family:Marcellus,Georgia,serif;font-weight:400;margin:0;line-height:1.05}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Labyrinth view"></canvas>
+
+<style>
+#bar{position:fixed;top:12px;left:12px;right:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none;z-index:3}
+#bar h1{font-size:30px;text-shadow:0 2px 12px rgba(0,0,0,.55)}
+#bar h1 span{font-family:Figtree,sans-serif;font-size:13px;color:var(--acc);vertical-align:middle;margin-left:6px}
+#gear{pointer-events:auto;min-height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(8px)}
+#gear[aria-expanded=true]{border-color:var(--acc);color:var(--acc)}
+</style>
+<header id="bar"><h1>Labyrinth walk<span>V3</span></h1><button id="gear" aria-expanded="false" aria-controls="panel">Settings</button></header>
+
+<style>
+#panel{position:fixed;top:68px;right:12px;width:300px;max-height:calc(100% - 80px);overflow:auto;padding:16px 18px 18px;border-radius:16px;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(10px);z-index:3;display:none}
+#panel.open{display:block}
+#panel h2{font-size:19px;margin:4px 0 8px}
+#panel h2:not(:first-child){margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;margin:6px 0}
+.row output{color:var(--acc);font-variant-numeric:tabular-nums}
+.row input[type=range]{grid-column:1/-1;width:100%;height:30px;accent-color:var(--acc);margin:0}
+.fit{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--mute);font-size:13px;min-height:36px}
+.fit button,.seg button,#restart{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.seg button[aria-pressed=true]{background:var(--acc);color:#1d2417;border-color:var(--acc);font-weight:600}
+.tg{display:flex;align-items:center;gap:10px;min-height:38px}
+.tg input{width:20px;height:20px;accent-color:var(--acc)}
+#restart{width:100%;margin-top:14px;min-height:44px}
+#panel small{display:block;color:var(--mute);font-size:13px;margin-top:12px}
+@media (max-width:700px){#panel{left:12px;right:12px;width:auto;top:auto;bottom:12px;max-height:62%}}
+</style>
+<aside id="panel" aria-label="Settings">
+  <h2>Your room</h2>
+  <label class="row">Room length, straight ahead at the start<output id="wv"></output><input id="w" type="range" min="2.5" max="8" step="0.1"></label>
+  <label class="row">Room width, side to side<output id="dv"></output><input id="d" type="range" min="2.5" max="8" step="0.1"></label>
+  <label class="row">Path width<output id="pv"></output><input id="p" type="range" min="0.45" max="0.9" step="0.05"></label>
+  <h2>Labyrinth</h2>
+  <label class="row">Circuits<output id="nv"></output><input id="n" type="range" min="1" max="11" step="1"></label>
+  <div class="fit"><span id="nfit"></span><button id="fitbtn">Fit to room</button></div>
+  <div class="seg" role="group" aria-label="Wall style"><button id="wh" aria-pressed="true">Tall hedges</button><button id="ws" aria-pressed="false">Low stones</button></div>
+  <h2>Sound and view</h2>
+  <label class="tg"><input id="rain" type="checkbox">Rain</label>
+  <label class="tg"><input id="birds" type="checkbox">Birdsong</label>
+  <label class="tg"><input id="steps" type="checkbox">Footsteps on gravel</label>
+  <label class="tg"><input id="mapt" type="checkbox">Overhead map (shows the shape)</label>
+  <label class="row">Volume<output id="vv"></output><input id="vol" type="range" min="0" max="1" step="0.05"></label>
+  <h2>Phone and headset</h2>
+  <label class="tg"><input id="stepwalk" type="checkbox">Walk when I step in place</label>
+  <label class="row">Step sensitivity<output id="ssv"></output><input id="stepsens" type="range" min="0.5" max="2" step="0.1"></label>
+  <div class="seg"><button id="recenter">Recenter view</button><button id="modebtn">Change mode</button></div>
+  <button id="restart">Restart walk</button>
+  <small>The dashed yellow outline is your room. Set more circuits than the room fits to feel the walk an impossible-spaces mapping would give you.</small>
+</aside>
+
+<style>
+#status{position:fixed;left:12px;bottom:12px;width:min(560px,calc(100% - 24px));height:5.2em;padding:10px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(8px);z-index:2;overflow:hidden}
+#s1{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#s2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--mute);font-size:13px}
+#map{position:fixed;right:12px;bottom:12px;width:170px;height:170px;border-radius:14px;border:1px solid var(--line);z-index:2;display:none}
+@media (max-width:700px){#status{top:66px;bottom:auto}#map{width:130px;height:130px;top:146px;bottom:auto}}
+#joy{position:fixed;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;border:2px solid rgba(238,242,234,.45);background:rgba(16,26,18,.25);pointer-events:none;display:none;z-index:2}
+#knob{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(244,211,94,.8)}
+</style>
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;z-index:2}
+#hud>*{pointer-events:auto}
+#exit,#see{position:fixed;top:12px;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--panel);display:none}
+#exit{left:50%;transform:translateX(-50%)}
+#see{right:12px}
+.m-cardboard #exit,.m-window #exit,.m-ar #exit,.m-ar #see{display:block}
+.m-cardboard #status,.m-cardboard #map,.m-cardboard #bar,.m-cardboard #panel{display:none!important}
+.m-cardboard #exit{opacity:.55;top:6px;min-height:36px}
+.m-ar #bar,.m-ar #panel{display:none!important}
+#toast{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);max-width:min(420px,86%);padding:12px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--acc);text-align:center;display:none;pointer-events:none}
+</style>
+<div id="hud">
+<div id="status" role="status" aria-live="polite"><b id="s1">Loading the labyrinth…</b><span id="s2"></span></div>
+<canvas id="map" width="340" height="340" aria-label="Overhead map"></canvas>
+<button id="exit">Exit</button><button id="see" aria-pressed="false">Show real room</button>
+<div id="toast"></div>
+</div>
+<div id="joy"><div id="knob"></div></div>
+
+<style>
+#start{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:radial-gradient(ellipse at center,rgba(10,18,12,.35),rgba(10,18,12,.8));z-index:4}
+#start.gone{display:none}
+.card{max-width:440px;padding:26px 26px 22px;border-radius:20px;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(12px)}
+.card h2{font-size:40px;margin-bottom:12px}
+.card p{margin:0 0 12px;font-size:16px}
+.keys{color:var(--acc)}
+#go{width:100%;min-height:52px;border:0;border-radius:14px;background:var(--acc);color:#1d2417;font-weight:600;font-size:17px;margin-top:6px}
+.card small{display:block;color:var(--mute);margin-top:10px;font-size:13px}
+#err{display:none;color:#ffb4a8}
+</style>
+<style>
+.modes{display:grid;gap:8px;margin:4px 0 8px}
+.modes button{display:block;text-align:left;padding:11px 14px;min-height:56px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06)}
+.modes button b{display:block;font-size:16px}
+.modes button span{display:block;color:var(--mute);font-size:13px}
+.modes button:not(:disabled):hover{border-color:var(--acc)}
+.modes button:disabled{opacity:.5;cursor:default}
+.modes .why{color:#ffcf9e}
+.card{max-height:calc(100% - 8px);overflow:auto}
+#msg{color:var(--acc);font-size:15px;margin:6px 0 4px;min-height:1.4em}
+</style>
+<div id="start"><div class="card">
+  <h2>Walk the labyrinth</h2>
+  <p>One winding path to the center and back out, sized to the room in Settings. Use headphones if you can: the birds are placed in 3D around you.</p>
+  <div class="modes" id="modes">
+    <button data-m="cardboard" disabled><b>Phone headset</b><span>For a Cardboard-style viewer. Turn your head to look. Step in place, or hold the viewer's button, to walk.</span><span class="why"></span></button>
+    <button data-m="window" disabled><b>Hold up your phone</b><span>The phone is a window into the labyrinth. Turn your body to look. Step in place or use your left thumb to walk.</span><span class="why"></span></button>
+    <button data-m="ar" disabled><b>Walk your real room</b><span>Android with ARCore. Stand near the middle of one wall, facing into the room: your real steps move you one to one.</span><span class="why"></span></button>
+    <button data-m="vr" disabled><b>Enter VR</b><span>A headset's browser, such as Meta Quest. Walk physically, or use the left thumbstick.</span><span class="why"></span></button>
+    <button data-m="screen" disabled><b>Screen controls</b><span id="hint"></span><span class="why"></span></button>
+  </div>
+  <p id="msg" role="alert">Loading the 3D engine…</p>
+  <small>Sound starts when you pick a mode.</small>
+  <p id="err">This browser couldn't start 3D graphics (WebGL).</p>
+</div></div>
+
+<script>
+setTimeout(function(){ if (window.labyReady) return; var m = document.getElementById('msg'); if (!m) return;
+  m.textContent = 'The 3D engine didn’t load, so the buttons can’t start anything. This usually means the file was opened in a file viewer rather than a web browser, or the phone is offline. Open it from an https web address in Chrome or Safari.';
+  m.style.color = '#ffcf9e'; }, 8000);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { StereoEffect } from 'three/addons/effects/StereoEffect.js';
+{
+const TAU = Math.PI * 2, T = 0.1, PR = 0.15, RC = 0.6, EYE = 1.6;
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const S = { W: 4.5, D: 4.0, stepWalk: true, stepSens: 1, see: false, pw: 0.55, N: 2, locked: false, walls: 'hedge', rain: true, birds: true, steps: true, map: false, vol: 0.8 };
+const fitN = () => Math.floor((Math.min(S.W, S.D) / 2 - 0.1 - T / 2 - RC) / S.pw);
+
+/* ---------- renderer & scene ---------- */
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, alpha: true });
+} catch (e) { $('err').style.display = 'block'; document.querySelectorAll('#modes button').forEach(b => b.disabled = true); throw e; }
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+
+const scene = new THREE.Scene();
+const skyClear = new THREE.Color(0xb7cfdc), skyRain = new THREE.Color(0x7b878e);
+scene.background = skyClear.clone();
+scene.fog = new THREE.Fog(skyClear.clone(), 10, 55);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 200);
+const rig = new THREE.Group(); rig.add(camera); scene.add(rig); camera.position.y = EYE;
+const hemi = new THREE.HemisphereLight(0xe2f0ff, 0x3a4a2a, 1.1); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff0d4, 1.6); sun.position.set(-6, 10, 4); scene.add(sun);
+
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function tex(size, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size, rng(7));
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); return t;
+}
+const hedgeTex = tex(256, (g, s, r) => { g.fillStyle = '#22421d'; g.fillRect(0, 0, s, s); for (let i = 0; i < 2400; i++) { g.fillStyle = `hsl(${92 + r() * 34},${32 + r() * 28}%,${16 + r() * 30}%)`; g.beginPath(); g.ellipse(r() * s, r() * s, 2 + r() * 5, 1 + r() * 3, r() * Math.PI, 0, TAU); g.fill(); } });
+hedgeTex.repeat.set(0.8, 0.8);
+const stoneTex = tex(256, (g, s, r) => { g.fillStyle = '#8c887e'; g.fillRect(0, 0, s, s); for (let i = 0; i < 900; i++) { g.fillStyle = `hsl(40,${4 + r() * 8}%,${40 + r() * 28}%)`; g.fillRect(r() * s, r() * s, 3 + r() * 10, 2 + r() * 6); } g.strokeStyle = 'rgba(40,36,30,.55)'; g.lineWidth = 3; for (let y = 0; y < s; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(s, y); g.stroke(); for (let x = (y / 32 % 2) * 32; x < s; x += 64) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 32); g.stroke(); } } });
+stoneTex.repeat.set(2, 2);
+const gravelTex = tex(256, (g, s, r) => { g.fillStyle = '#b6a786'; g.fillRect(0, 0, s, s); for (let i = 0; i < 3500; i++) { g.fillStyle = `hsl(${30 + r() * 20},${10 + r() * 18}%,${45 + r() * 35}%)`; g.beginPath(); g.arc(r() * s, r() * s, 0.8 + r() * 2.2, 0, TAU); g.fill(); } });
+const grassTex = tex(256, (g, s, r) => { g.fillStyle = '#466f33'; g.fillRect(0, 0, s, s); g.lineWidth = 1.2; for (let i = 0; i < 3000; i++) { const x = r() * s, y = r() * s; g.strokeStyle = `hsl(${85 + r() * 30},${35 + r() * 20}%,${22 + r() * 22}%)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - .5) * 3, y - 3 - r() * 5); g.stroke(); } });
+grassTex.repeat.set(80, 80);
+
+const hedgeMat = new THREE.MeshStandardMaterial({ map: hedgeTex, roughness: 0.95, side: THREE.DoubleSide });
+const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.9, side: THREE.DoubleSide });
+const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTex, roughness: 1 });
+const centerMat = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.85 });
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+
+const trees = new THREE.Group();
+{ // distant trees
+  const r = rng(42), n = 70, q = new THREE.Quaternion(), m = new THREE.Matrix4(), sc = new THREE.Vector3(), po = new THREE.Vector3();
+  const fol = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 8), new THREE.MeshStandardMaterial({ color: 0x2b4829, roughness: 1 }), n);
+  const trk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12, .16, 1, 6), new THREE.MeshStandardMaterial({ color: 0x4a3626 }), n);
+  for (let i = 0; i < n; i++) {
+    const a = r() * TAU, d = 15 + r() * 30, hh = 4 + r() * 5, w = 1.4 + r() * 1.4;
+    po.set(Math.cos(a) * d, 1 + hh / 2, Math.sin(a) * d); sc.set(w, hh, w); m.compose(po, q, sc); fol.setMatrixAt(i, m);
+    po.y = 0.6; sc.set(1, 1.2, 1); m.compose(po, q, sc); trk.setMatrixAt(i, m);
+  }
+  trees.add(fol, trk); scene.add(trees);
+}
+
+/* ---------- labyrinth build ---------- */
+let world = null, spans = [], L = {}, glow = null, glowLight = null;
+function build() {
+  if (world) { scene.remove(world); world.traverse(o => o.geometry && o.geometry.dispose()); }
+  world = new THREE.Group(); scene.add(world);
+  const N = S.N, pw = S.pw, R0 = RC + N * pw, h = S.walls === 'hedge' ? 2.2 : 0.35;
+  const P = [], U = [];
+  const v = (r, a, y) => [r * Math.cos(a), y, r * Math.sin(a)];
+  const quad = (a, b, c, d, ua, ub, uc, ud) => { P.push(...a, ...b, ...c, ...a, ...c, ...d); U.push(...ua, ...ub, ...uc, ...ua, ...uc, ...ud); };
+  const arc = (R, a0, a1) => {
+    const n = Math.max(2, Math.ceil((a1 - a0) * R / 0.2)), ri = R - T / 2, ro = R + T / 2;
+    for (let i = 0; i < n; i++) {
+      const t0 = a0 + (a1 - a0) * i / n, t1 = a0 + (a1 - a0) * (i + 1) / n;
+      quad(v(ro, t0, 0), v(ro, t1, 0), v(ro, t1, h), v(ro, t0, h), [t0 * ro, 0], [t1 * ro, 0], [t1 * ro, h], [t0 * ro, h]);
+      quad(v(ri, t0, 0), v(ri, t1, 0), v(ri, t1, h), v(ri, t0, h), [t0 * ri, 0], [t1 * ri, 0], [t1 * ri, h], [t0 * ri, h]);
+      quad(v(ri, t0, h), v(ro, t0, h), v(ro, t1, h), v(ri, t1, h), [t0 * R, 0], [t0 * R, T], [t1 * R, T], [t1 * R, 0]);
+    }
+    for (const a of [a0, a1]) quad(v(ri, a, 0), v(ro, a, 0), v(ro, a, h), v(ri, a, h), [0, 0], [T, 0], [T, h], [0, h]);
+  };
+  // Boundary 0 is the outer wall; boundary N surrounds the center.
+  // Ring k runs the long way round, alternating direction; each switchback sits beside the spine wall.
+  spans = [];
+  for (let b = 0; b <= N; b++) {
+    const R = RC + (N - b) * pw, g = Math.min(1.2, pw * 0.98 / R);
+    let a0, a1;
+    if (b === 0) { a0 = g; a1 = TAU; }
+    else if ((b - 1) % 2 === 0) { a0 = 0; a1 = TAU - g; }
+    else { a0 = g; a1 = TAU; }
+    spans.push({ R, a0, a1 }); arc(R, a0, a1);
+  }
+  const x0 = RC, x1 = R0, z0 = -T / 2, z1 = T / 2, sl = x1 - x0;
+  quad([x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1], [0, 0], [sl, 0], [sl, h], [0, h]);
+  quad([x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0], [0, 0], [sl, 0], [sl, h], [0, h]);
+  quad([x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1], [0, 0], [sl, 0], [sl, T], [0, T]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  geo.computeVertexNormals();
+  world.add(new THREE.Mesh(geo, S.walls === 'hedge' ? hedgeMat : stoneMat));
+
+  gravelTex.repeat.set(R0 * 1.6, R0 * 1.6);
+  const path = new THREE.Mesh(new THREE.RingGeometry(RC, R0 + T / 2, 160, 1), gravelMat);
+  path.rotation.x = -Math.PI / 2; path.position.y = 0.005; world.add(path);
+  const cen = new THREE.Mesh(new THREE.CircleGeometry(RC, 64), centerMat);
+  cen.rotation.x = -Math.PI / 2; cen.position.y = 0.006; world.add(cen);
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(.16, .2, .9, 16), stoneMat); ped.position.y = .45; world.add(ped);
+  glow = new THREE.Mesh(new THREE.SphereGeometry(.1, 24, 16), new THREE.MeshStandardMaterial({ color: 0xffd36b, emissive: 0xffc94a, emissiveIntensity: 1.6 }));
+  glow.position.y = 1.0; world.add(glow);
+  glowLight = new THREE.PointLight(0xffd36b, 1.2, 3.5); glowLight.position.y = 1.1; world.add(glowLight);
+
+  const rm = new THREE.MeshBasicMaterial({ color: 0xf4d35e, transparent: true, opacity: .85, depthWrite: false });
+  const hw = S.W / 2, hd = S.D / 2, lw = .04;
+  [[0, -hd, S.W, lw], [0, hd, S.W, lw], [-hw, 0, lw, S.D], [hw, 0, lw, S.D]].forEach(([x, z, sx, sz]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), rm); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.012, z); world.add(m);
+  });
+
+  let total = 0; for (let k = 0; k < N; k++) total += (R0 - (k + .5) * pw) * TAU;
+  const g0 = spans[0].a0;
+  const sr = Math.max(R0 + 0.35, S.W / 2 - 0.3);
+  L = { N, pw, R0, g0, total, start: { x: sr * Math.cos(g0 / 2), z: sr * Math.sin(g0 / 2) } };
+}
+
+/* ---------- player & collision ---------- */
+const player = { x: 0, z: 0, yaw: 0, pitch: 0 };
+let phase = 'in', walked = 0, stepAcc = 0, started = false;
+function resetPlayer() {
+  player.x = L.start.x; player.z = L.start.z; player.yaw = Math.atan2(player.x, player.z); player.pitch = 0;
+  phase = 'in'; walked = 0; stepAcc = 0;
+}
+function pushPoint(p, ex, ez, lim) {
+  const dx = p.x - ex, dz = p.z - ez, dd = Math.hypot(dx, dz);
+  if (dd < lim && dd > 1e-6) { const k = lim / dd; p.x = ex + dx * k; p.z = ez + dz * k; }
+}
+function collide(p) {
+  const lim = PR + T / 2;
+  for (let it = 0; it < 3; it++) {
+    for (const s of spans) {
+      const d = Math.hypot(p.x, p.z); let th = Math.atan2(p.z, p.x); if (th < 0) th += TAU;
+      if (th >= s.a0 && th <= s.a1) {
+        const diff = d - s.R;
+        if (Math.abs(diff) < lim) { const k = (s.R + (diff >= 0 ? lim : -lim)) / (d || 1e-6); p.x *= k; p.z *= k; }
+      }
+      pushPoint(p, s.R * Math.cos(s.a0), s.R * Math.sin(s.a0), lim);
+      pushPoint(p, s.R * Math.cos(s.a1), s.R * Math.sin(s.a1), lim);
+    }
+    if (p.x > RC - lim && p.x < L.R0 + lim) pushPoint(p, clamp(p.x, RC, L.R0), 0, lim);
+  }
+}
+function where(x, z) {
+  const d = Math.hypot(x, z);
+  if (d > L.R0) return { zone: 'out' };
+  if (d < RC - 0.1) return { zone: 'center' };
+  const k = clamp(Math.floor((L.R0 - d) / L.pw), 0, L.N - 1);
+  let th = Math.atan2(z, x); if (th < 0) th += TAU;
+  let s = 0; for (let i = 0; i < k; i++) s += (L.R0 - (i + .5) * L.pw) * TAU;
+  s += (k % 2 === 0 ? th : TAU - th) * (L.R0 - (k + .5) * L.pw);
+  return { zone: 'ring', k, s };
+}
+
+/* ---------- audio ---------- */
+let ac = null, master, rainG, birdBus, noise, nextDrip = 0;
+const birds = [];
+function setPos(pn, x, y, z) { if (pn.positionX) { pn.positionX.value = x; pn.positionY.value = y; pn.positionZ.value = z; } else pn.setPosition(x, y, z); }
+function initAudio() {
+  if (ac) { ac.resume && ac.resume(); return; }
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  master = ac.createGain(); master.gain.value = S.vol; master.connect(ac.destination);
+  const len = ac.sampleRate * 4, buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+  let b0 = 0, b1 = 0, b2 = 0;
+  for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; b0 = .99765 * b0 + w * .099046; b1 = .963 * b1 + w * .2965164; b2 = .57 * b2 + w * 1.0526913; d[i] = (b0 + b1 + b2 + w * .1848) * .16; }
+  noise = buf;
+  rainG = ac.createGain(); rainG.gain.value = S.rain ? 0.6 : 0; rainG.connect(master);
+  const hiss = ac.createBufferSource(); hiss.buffer = noise; hiss.loop = true;
+  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 700;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000;
+  const hg = ac.createGain(); hg.gain.value = .55;
+  hiss.connect(hp).connect(lp).connect(hg).connect(rainG); hiss.start();
+  const roar = ac.createBufferSource(); roar.buffer = noise; roar.loop = true;
+  const lp2 = ac.createBiquadFilter(); lp2.type = 'lowpass'; lp2.frequency.value = 380;
+  const rg2 = ac.createGain(); rg2.gain.value = .9;
+  roar.connect(lp2).connect(rg2).connect(rainG); roar.start(0, 1.7);
+  birdBus = ac.createGain(); birdBus.connect(master);
+  const types = ['whistle', 'trill', 'warble', 'chip', 'whistle', 'trill'];
+  types.forEach((type, i) => {
+    const pn = ac.createPanner(); pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = 2; pn.rolloffFactor = 1.1;
+    pn.connect(birdBus);
+    const b = { pn, type, base: 2000 + Math.random() * 2500 }; placeBird(b); birds.push(b);
+    setTimeout(() => sing(b), 800 + i * 900 + Math.random() * 2000);
+  });
+  nextDrip = ac.currentTime;
+  setInterval(() => {
+    if (!S.rain || ac.state !== 'running') { nextDrip = ac.currentTime; return; }
+    while (nextDrip < ac.currentTime + 0.2) { drip(nextDrip); nextDrip += 0.02 + Math.random() * 0.07; }
+  }, 100);
+}
+function placeBird(b) { const a = Math.random() * TAU, d = 2.5 + Math.random() * 14; setPos(b.pn, Math.cos(a) * d, 2.4 + Math.random() * 4, Math.sin(a) * d); }
+function tone(b, t, f0, f1, dur, vol) {
+  const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine';
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(.02, dur * .3)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(b.pn); o.start(t); o.stop(t + dur + .03);
+}
+function sing(b) {
+  if (ac && S.birds && ac.state === 'running') {
+    let t = ac.currentTime + 0.05; const f = b.base, r = Math.random;
+    if (b.type === 'whistle') { const n = 2 + Math.floor(r() * 3); for (let i = 0; i < n; i++) { const a = f * (1 + r() * .25); tone(b, t, a, a * (.85 + r() * .4), .18 + r() * .2, .18); t += .28 + r() * .15; } }
+    else if (b.type === 'trill') { const n = 8 + Math.floor(r() * 10); for (let i = 0; i < n; i++) { const a = f * 1.5 * (1 - i * .012); tone(b, t, a, a * .8, .045, .12); t += .065; } }
+    else if (b.type === 'warble') { for (let i = 0; i < 6; i++) { const a = f * (1 + Math.sin(i * 1.7) * .2); tone(b, t, a, a * (1.1 + r() * .2), .09, .14); t += .1; } }
+    else { for (let i = 0; i < 2; i++) { tone(b, t, f * 1.8, f * 1.2, .05, .16); t += .16; } }
+    if (r() < 0.2) setTimeout(() => placeBird(b), 3000);
+  }
+  const wait = (S.rain ? 7000 : 2500) + Math.random() * (S.rain ? 12000 : 7000);
+  setTimeout(() => sing(b), wait);
+}
+function drip(t) {
+  const s = ac.createBufferSource(); s.buffer = noise;
+  const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2500 + Math.random() * 4000; f.Q.value = 2;
+  const g = ac.createGain(); const v = 0.05 + Math.random() * 0.25;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+  s.connect(f).connect(g).connect(rainG); s.start(t, Math.random() * 3, 0.05);
+}
+function footstep() {
+  if (!ac || !S.steps) return;
+  const t = ac.currentTime, s = ac.createBufferSource(); s.buffer = noise;
+  const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400 + Math.random() * 900; f.Q.value = .9;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(.45, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + .16);
+  s.connect(f).connect(g).connect(master); s.start(t, Math.random() * 3, .2);
+}
+function chime(base) {
+  if (!ac) return; const t = ac.currentTime;
+  [1, 2.01, 2.76, 5.4].forEach((m, i) => {
+    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = base * m;
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.2 / (i + 1), t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + 3.5 / (1 + i * .4));
+    o.connect(g).connect(master); o.start(t); o.stop(t + 4);
+  });
+}
+document.addEventListener('visibilitychange', () => { if (!ac) return; document.hidden ? ac.suspend() : ac.resume(); });
+
+/* ---------- rain visuals ---------- */
+const RN = 1400, drops = new Float32Array(RN * 3), rainPos = new Float32Array(RN * 6);
+for (let i = 0; i < RN; i++) { drops[i * 3] = (Math.random() - .5) * 14; drops[i * 3 + 1] = Math.random() * 7; drops[i * 3 + 2] = (Math.random() - .5) * 14; }
+const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xc4d2dc, transparent: true, opacity: .35 }));
+rainLines.frustumCulled = false; scene.add(rainLines);
+function updateRain(dt, cx, cz) {
+  rainLines.visible = S.rain; if (!S.rain) return;
+  for (let i = 0; i < RN; i++) {
+    let x = drops[i * 3], y = drops[i * 3 + 1] - 9 * dt, z = drops[i * 3 + 2];
+    if (y < 0 || Math.abs(x - cx) > 7 || Math.abs(z - cz) > 7) { x = cx + (Math.random() - .5) * 14; z = cz + (Math.random() - .5) * 14; y = y < 0 ? 6 + Math.random() * 2 : Math.random() * 7; }
+    drops[i * 3] = x; drops[i * 3 + 1] = y; drops[i * 3 + 2] = z;
+    rainPos.set([x, y, z, x + .03, y + .35, z], i * 6);
+  }
+  rainGeo.attributes.position.needsUpdate = true;
+}
+
+/* ---------- input ---------- */
+const keys = {};
+addEventListener('keydown', e => { if (!started) return; keys[e.code] = true; if (/^Arrow|Space/.test(e.code)) e.preventDefault(); });
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+const canvas = $('c'), ptrs = new Map(), joy = { id: null, ox: 0, oy: 0, f: 0, s: 0 };
+canvas.addEventListener('pointerdown', e => {
+  if (!started) return;
+  canvas.setPointerCapture(e.pointerId);
+  if (mode === 'cardboard') {
+    const t = performance.now(); if (t - lastTap < 350) { recenter(); toast('Recentered', 1200); } lastTap = t;
+    holdWalk = true; downT = t; return;
+  }
+  if (e.pointerType === 'touch' && joy.id === null && e.clientX < innerWidth * 0.45) {
+    joy.id = e.pointerId; joy.ox = e.clientX; joy.oy = e.clientY;
+    const j = $('joy'); j.style.left = e.clientX + 'px'; j.style.top = e.clientY + 'px'; j.style.display = 'block'; $('knob').style.transform = '';
+  } else ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.pointerType });
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId === joy.id) {
+    let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy; const m = Math.hypot(dx, dy), R = 55;
+    if (m > R) { dx *= R / m; dy *= R / m; }
+    joy.s = dx / R; joy.f = -dy / R; $('knob').style.transform = `translate(${dx}px,${dy}px)`; return;
+  }
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const sens = p.t === 'touch' ? 0.006 : 0.0035;
+  player.yaw -= (e.clientX - p.x) * sens;
+  if (mode === 'screen') player.pitch = clamp(player.pitch - (e.clientY - p.y) * sens, -1.2, 1.2);
+  p.x = e.clientX; p.y = e.clientY;
+});
+const endPtr = e => { if (mode === 'cardboard') { if (holdWalk && performance.now() - downT < 250) stepQueue += 0.6; holdWalk = false; return; } if (e.pointerId === joy.id) { joy.id = null; joy.f = joy.s = 0; $('joy').style.display = 'none'; } else ptrs.delete(e.pointerId); };
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+
+/* ---------- UI ---------- */
+const coarse = matchMedia('(pointer:coarse)').matches;
+$('hint').textContent = coarse ? 'Left thumb walks, right thumb looks around.' : 'W A S D or arrow keys to walk, drag to look, hold Shift to walk faster.';
+const panel = $('panel'), gear = $('gear');
+function setPanel(open) { panel.classList.toggle('open', open); gear.setAttribute('aria-expanded', open); }
+gear.onclick = () => setPanel(!panel.classList.contains('open'));
+function syncUI() {
+  $('w').value = S.W; $('wv').textContent = S.W.toFixed(1) + ' m';
+  $('d').value = S.D; $('dv').textContent = S.D.toFixed(1) + ' m';
+  $('p').value = S.pw; $('pv').textContent = Math.round(S.pw * 100) + ' cm';
+  $('n').value = S.N; $('nv').textContent = S.N;
+  const f = fitN(); $('nfit').textContent = f < 1 ? 'Room fits less than one circuit' : `Room fits ${f} circuit${f > 1 ? 's' : ''}`;
+  $('wh').setAttribute('aria-pressed', S.walls === 'hedge'); $('ws').setAttribute('aria-pressed', S.walls !== 'hedge');
+  $('rain').checked = S.rain; $('birds').checked = S.birds; $('steps').checked = S.steps; $('mapt').checked = S.map;
+  $('stepwalk').checked = S.stepWalk; $('stepsens').value = S.stepSens; $('ssv').textContent = S.stepSens.toFixed(1) + '×';
+  $('vol').value = S.vol; $('vv').textContent = Math.round(S.vol * 100) + '%';
+  document.getElementById('map').style.display = S.map ? 'block' : 'none';
+}
+let bt = 0;
+function rebuildSoon() { clearTimeout(bt); bt = setTimeout(() => { build(); resetPlayer(); lastS = ''; }, 140); }
+function roomChanged() { if (!S.locked) S.N = Math.max(1, fitN()); syncUI(); rebuildSoon(); }
+$('w').oninput = e => { S.W = +e.target.value; roomChanged(); };
+$('d').oninput = e => { S.D = +e.target.value; roomChanged(); };
+$('p').oninput = e => { S.pw = +e.target.value; roomChanged(); };
+$('n').oninput = e => { S.N = +e.target.value; S.locked = true; syncUI(); rebuildSoon(); };
+$('fitbtn').onclick = () => { S.locked = false; roomChanged(); };
+$('wh').onclick = () => { S.walls = 'hedge'; syncUI(); rebuildSoon(); };
+$('ws').onclick = () => { S.walls = 'stone'; syncUI(); rebuildSoon(); };
+$('rain').onchange = e => { S.rain = e.target.checked; if (rainG) rainG.gain.setTargetAtTime(S.rain ? 0.6 : 0, ac.currentTime, 0.4); };
+$('birds').onchange = e => { S.birds = e.target.checked; };
+$('steps').onchange = e => { S.steps = e.target.checked; };
+$('mapt').onchange = e => { S.map = e.target.checked; syncUI(); };
+$('vol').oninput = e => { S.vol = +e.target.value; syncUI(); if (master) master.gain.setTargetAtTime(S.vol, ac.currentTime, 0.05); };
+$('restart').onclick = () => { resetPlayer(); lastS = ''; needRecenter = mode === 'cardboard' || mode === 'window'; if (!coarse) canvas.focus(); };
+/* ---------- modes ---------- */
+let mode = 'screen', rigY = 0, holdWalk = false, downT = 0, lastTap = 0, stepQueue = 0, wasFull = false, needRecenter = false;
+const stereo = new StereoEffect(renderer); stereo.setEyeSeparation(0.064); stereo.setSize(innerWidth, innerHeight);
+const inFrame = (() => { try { return window.top !== window; } catch (e) { return true; } })();
+let toastT = 0;
+function toast(msg, ms) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', ms || 3500); }
+function say(msg, ms) { if (!$('start').classList.contains('gone')) { const m = $('msg'); m.textContent = msg; m.style.color = '#ffcf9e'; } else toast(msg, ms); }
+function setMode(m) { mode = m; document.body.className = 'm-' + m; camera.fov = m === 'cardboard' ? 80 : 70; camera.updateProjectionMatrix(); applySee(); }
+function hideStart() { $('start').classList.add('gone'); started = true; }
+function showStart() { $('start').classList.remove('gone'); started = false; holdWalk = false; stepQueue = 0; }
+
+// device orientation -> camera quaternion (same math as three's old DeviceOrientationControls)
+const devQ = new THREE.Quaternion(), zee = new THREE.Vector3(0, 0, 1), q1 = new THREE.Quaternion(-Math.sqrt(.5), 0, 0, Math.sqrt(.5)), eul = new THREE.Euler(), q0 = new THREE.Quaternion();
+let orientOK = false, sensorsOn = false;
+const D2R = Math.PI / 180;
+function onOrient(e) {
+  if (e.alpha == null) return;
+  const so = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * D2R;
+  eul.set(e.beta * D2R, e.alpha * D2R, -e.gamma * D2R, 'YXZ');
+  devQ.setFromEuler(eul); devQ.multiply(q1); devQ.multiply(q0.setFromAxisAngle(zee, -so));
+  orientOK = true;
+}
+// step detection from the accelerometer: peaks in |a| above its running mean
+let slow = 9.81, fast = 0, above = false, lastStep = 0;
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+  const m = Math.hypot(a.x, a.y, a.z); slow += (m - slow) * 0.02; fast += ((m - slow) - fast) * 0.35;
+  const thr = 1.3 / S.stepSens, t = performance.now();
+  if (!above && fast > thr && t - lastStep > 320) { above = true; lastStep = t; if (S.stepWalk && (mode === 'cardboard' || mode === 'window') && started) stepQueue += 0.6; }
+  if (fast < thr * 0.35) above = false;
+}
+function askSensors() {
+  const reqs = [];
+  try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) reqs.push(DeviceOrientationEvent.requestPermission()); } catch (e) {}
+  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) reqs.push(DeviceMotionEvent.requestPermission()); } catch (e) {}
+  return Promise.all(reqs.map(p => p.catch(() => 'denied'))).then(r => {
+    if (r[0] === 'denied') return false;
+    if (!sensorsOn) { addEventListener('deviceorientation', onOrient); addEventListener('devicemotion', onMotion); sensorsOn = true; }
+    return true;
+  });
+}
+function deviceYaw() { const v = new THREE.Vector3(0, 0, -1).applyQuaternion(devQ); return Math.atan2(-v.x, -v.z); }
+function recenter() { player.yaw = Math.atan2(player.x, player.z) - (mode === 'cardboard' || mode === 'window' ? deviceYaw() : 0); }
+
+function startSensorMode(m) {
+  initAudio();
+  if (m === 'cardboard') {
+    const de = document.documentElement;
+    if (de.requestFullscreen) de.requestFullscreen({ navigationUI: 'hide' }).then(() => { wasFull = true; if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); }).catch(() => {});
+  }
+  askSensors().then(ok => {
+    if (!ok) { say('Motion access was declined, so the view can’t follow the phone. Use Screen controls instead, or allow motion access for this site in your browser settings.', 6000); return; }
+    setMode(m); hideStart(); resetPlayer(); needRecenter = true; orientOK = false; lastS = '';
+    if (m === 'cardboard') toast('Put the phone in the viewer. Step in place to walk. Double-tap to recenter.', 4500);
+    setTimeout(() => { if (!orientOK && mode === m) toast('No motion data is coming from this device. Motion needs a phone and a page opened from its own https address.', 6000); }, 2000);
+  });
+}
+function exitMode() {
+  if (renderer.xr.isPresenting) { const s = renderer.xr.getSession(); if (s) s.end(); return; }
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  wasFull = false; setMode('screen'); showStart();
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && wasFull && mode === 'cardboard') { wasFull = false; setMode('screen'); showStart(); } });
+
+async function startXR(kind) {
+  initAudio();
+  const opts = kind === 'ar' ? { optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: $('hud') } } : { optionalFeatures: ['local-floor', 'bounded-floor'] };
+  let sess;
+  try { sess = await navigator.xr.requestSession(kind === 'ar' ? 'immersive-ar' : 'immersive-vr', opts); }
+  catch (e) { say('Couldn’t start ' + (kind === 'ar' ? 'AR tracking' : 'VR') + ': ' + (e.message || e) + (location.protocol === 'https:' ? '' : ' (this needs the page at an https web address)'), 8000); return; }
+  const lf = !sess.enabledFeatures || sess.enabledFeatures.includes('local-floor');
+  renderer.xr.setReferenceSpaceType(lf ? 'local-floor' : 'local');
+  rigY = lf ? 0 : -1.45;
+  try { await renderer.xr.setSession(sess); } catch (e) { say('The session failed to start: ' + (e.message || e), 6000); sess.end(); return; }
+  setMode(kind); hideStart(); resetPlayer(); lastS = '';
+  sess.addEventListener('end', () => { rigY = 0; camera.position.set(0, EYE, 0); camera.quaternion.identity(); setMode('screen'); showStart(); });
+}
+function applySee() {
+  const on = mode === 'ar' && S.see;
+  ground.visible = !on; trees.visible = !on;
+  scene.fog = on ? null : fogObj;
+  scene.background = on ? null : bgCol;
+  $('see').setAttribute('aria-pressed', on); $('see').textContent = on ? 'Hide real room' : 'Show real room';
+}
+const fogObj = scene.fog, bgCol = scene.background;
+$('see').onclick = () => { S.see = !S.see; applySee(); };
+$('exit').onclick = exitMode;
+$('recenter').onclick = () => { recenter(); toast('View recentered toward the middle of the labyrinth.', 2000); };
+$('modebtn').onclick = () => { exitMode(); if (mode === 'screen') showStart(); };
+$('stepwalk').onchange = e => { S.stepWalk = e.target.checked; };
+$('stepsens').oninput = e => { S.stepSens = +e.target.value; $('ssv').textContent = S.stepSens.toFixed(1) + '×'; };
+
+function beginScreen() { initAudio(); setMode('screen'); hideStart(); if (innerWidth > 800) setPanel(true); canvas.focus(); }
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => {
+  const m = b.dataset.m;
+  if (m === 'screen') beginScreen();
+  else if (m === 'ar' || m === 'vr') startXR(m);
+  else startSensorMode(m);
+});
+// what this device can do
+{
+  const why = (m, t) => { const b = document.querySelector(`#modes [data-m=${m}]`); b.disabled = true; b.querySelector('.why').textContent = t; };
+  document.querySelectorAll('#modes button').forEach(b => b.disabled = false);
+  const local = /^(file|content):$/.test(location.protocol);
+  const sensorWhy = inFrame ? 'Not here: the Claude app blocks motion sensors. Open this file from its own web address.' : !isSecureContext ? 'Needs the page opened from an https address.' : !coarse ? 'Needs a phone or tablet.' : !('DeviceOrientationEvent' in window) ? 'This browser has no motion sensors.' : '';
+  if (sensorWhy) { why('cardboard', sensorWhy); why('window', sensorWhy); }
+  const xr = navigator.xr && navigator.xr.isSessionSupported ? navigator.xr : null;
+  const chk = (kind, m, t) => { if (!xr) { why(m, inFrame ? 'Not here: open this file from its own web address.' : t); return; } xr.isSessionSupported(kind).then(ok => { if (!ok) why(m, inFrame ? 'Not here: open this file from its own web address.' : t); }).catch(() => why(m, t)); };
+  chk('immersive-ar', 'ar', 'Needs Chrome on an Android phone with ARCore.');
+  chk('immersive-vr', 'vr', 'Needs a VR headset’s browser.');
+  document.querySelectorAll('#modes button').forEach(b => { if (!b.querySelector('.why').textContent) b.disabled = false; });
+  $('msg').textContent = local ? 'Opened as a local file. If a mode doesn’t start, open the page from an https web address instead.' : '';
+  window.labyReady = true;
+}
+
+/* ---------- map & status ---------- */
+const mapC = $('map'), mg = mapC.getContext('2d');
+function drawMap(px, pz, fx, fz) {
+  if (!S.map) return;
+  const s = mapC.width, ext = Math.max(L.R0 + 0.4, Math.max(S.W, S.D) / 2 + 0.2), k = (s / 2 - 10) / ext;
+  mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, s, s);
+  mg.fillStyle = 'rgba(16,26,18,.82)'; mg.fillRect(0, 0, s, s);
+  mg.translate(s / 2, s / 2);
+  mg.strokeStyle = '#f4d35e'; mg.lineWidth = 2; mg.setLineDash([8, 6]); mg.strokeRect(-S.W / 2 * k, -S.D / 2 * k, S.W * k, S.D * k); mg.setLineDash([]);
+  mg.strokeStyle = '#9fd08a'; mg.lineWidth = Math.max(3, T * k); mg.lineCap = 'round';
+  for (const sp of spans) { mg.beginPath(); mg.arc(0, 0, sp.R * k, sp.a0, sp.a1); mg.stroke(); }
+  mg.beginPath(); mg.moveTo(RC * k, 0); mg.lineTo(L.R0 * k, 0); mg.stroke();
+  mg.fillStyle = '#ffd36b'; mg.beginPath(); mg.arc(0, 0, 5, 0, TAU); mg.fill();
+  mg.strokeStyle = '#fff'; mg.lineWidth = 3; mg.beginPath(); mg.moveTo(px * k, pz * k); mg.lineTo((px + fx * .7) * k, (pz + fz * .7) * k); mg.stroke();
+  mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(px * k, pz * k, 7, 0, TAU); mg.fill();
+}
+let lastS = '';
+function updateStatus(x, z) {
+  const w = where(x, z), hedge = S.walls === 'hedge';
+  if (w.zone === 'center' && phase === 'in') { phase = 'back'; chime(523); }
+  if (w.zone === 'out' && phase === 'back') { phase = 'done'; chime(392); }
+  let a;
+  if (phase === 'done') a = 'Walk complete. Press Restart walk in Settings to go again.';
+  else if (w.zone === 'center') a = 'You’ve reached the center. Take a moment, then walk back out.';
+  else if (w.zone === 'out') a = phase === 'in' ? `Find the gap in the outer ${hedge ? 'hedge' : 'wall'} to enter.` : 'Walking back out.';
+  else {
+    const pct = Math.round(clamp(w.s / L.total, 0, 1) * 100);
+    a = phase === 'in' ? `Circuit ${w.k + 1} of ${L.N} · ${pct}% of the way to the center` : `Walking out · circuit ${w.k + 1} of ${L.N} · ${100 - pct}% of the way out`;
+  }
+  const diam = 2 * (L.R0 + T / 2), over = diam - Math.min(S.W, S.D);
+  const b = `Walked ${walked.toFixed(1)} m · path ${Math.round(L.total)} m each way · labyrinth ${diam.toFixed(1)} m across, room ${S.W.toFixed(1)} × ${S.D.toFixed(1)} m` + (over > 0.001 ? ` · ${over.toFixed(1)} m too big for the room` : '');
+  const key = a + '|' + b;
+  if (key !== lastS) { lastS = key; $('s1').textContent = a; $('s2').textContent = b; }
+}
+
+/* ---------- loop ---------- */
+const clock = new THREE.Clock(), cp = new THREE.Vector3(), fw = new THREE.Vector3();
+let tAcc = 0, wallT = 0;
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.05), xr = renderer.xr.isPresenting; tAcc += dt;
+  let mf = 0, ms = 0, turn = 0;
+  if (started) {
+    if (keys.KeyW || keys.ArrowUp) mf += 1; if (keys.KeyS || keys.ArrowDown) mf -= 1;
+    if (keys.KeyD) ms += 1; if (keys.KeyA) ms -= 1;
+    if (keys.ArrowLeft || keys.KeyQ) turn += 1; if (keys.ArrowRight || keys.KeyE) turn -= 1;
+    mf += joy.f; ms += joy.s;
+    if (holdWalk && performance.now() - downT > 250) mf += 1;
+  }
+  const sensorView = mode === 'cardboard' || mode === 'window';
+  if (sensorView && needRecenter && orientOK) { needRecenter = false; recenter(); }
+  let stepM = 0; if (stepQueue > 0) { stepM = Math.min(stepQueue, 1.6 * dt); stepQueue -= stepM; }
+  player.yaw += turn * 1.8 * dt;
+  let yaw = player.yaw;
+  if (xr) {
+    const sess = renderer.xr.getSession();
+    if (sess) for (const src of sess.inputSources) { const gp = src.gamepad; if (gp && gp.axes.length >= 4 && src.handedness !== 'right') { ms += gp.axes[2]; mf -= gp.axes[3]; } }
+  }
+  if (xr || sensorView) { camera.getWorldDirection(fw); yaw = Math.atan2(-fw.x, -fw.z); }
+  const len = Math.hypot(mf, ms); if (len > 1) { mf /= len; ms /= len; }
+  const speed = (keys.ShiftLeft || keys.ShiftRight) ? 1.9 : 1.1, sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const dx = (-sy * mf + cy * ms) * speed * dt - sy * stepM, dz = (-cy * mf - sy * ms) * speed * dt - cy * stepM;
+  if (dx || dz) {
+    const ox = player.x, oz = player.z; player.x += dx; player.z += dz;
+    if (!xr) collide(player);
+    const moved = Math.hypot(player.x - ox, player.z - oz); walked += moved; stepAcc += moved;
+    if (stepAcc > 0.68) { stepAcc = 0; footstep(); }
+  }
+  rig.position.set(player.x, rigY, player.z);
+  rig.rotation.y = player.yaw;
+  if (sensorView) camera.quaternion.copy(devQ);
+  else if (!xr) camera.rotation.set(player.pitch, 0, 0);
+
+  camera.getWorldPosition(cp); camera.getWorldDirection(fw);
+  if (ac) {
+    const l = ac.listener, t = ac.currentTime;
+    if (l.positionX) { l.positionX.setTargetAtTime(cp.x, t, .02); l.positionY.setTargetAtTime(cp.y, t, .02); l.positionZ.setTargetAtTime(cp.z, t, .02); l.forwardX.setTargetAtTime(fw.x, t, .02); l.forwardY.setTargetAtTime(fw.y, t, .02); l.forwardZ.setTargetAtTime(fw.z, t, .02); l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0; }
+    else { l.setPosition(cp.x, cp.y, cp.z); l.setOrientation(fw.x, fw.y, fw.z, 0, 1, 0); }
+  }
+  const target = S.rain ? skyRain : skyClear, kk = Math.min(1, dt * 1.5);
+  bgCol.lerp(target, kk); fogObj.color.copy(bgCol);
+  sun.intensity += ((S.rain ? 0.55 : 1.6) - sun.intensity) * kk; hemi.intensity += ((S.rain ? 0.85 : 1.1) - hemi.intensity) * kk;
+  updateRain(dt, cp.x, cp.z);
+  if (glow) { glow.position.y = 1.0 + Math.sin(tAcc * 1.3) * 0.04; glowLight.intensity = 1.0 + Math.sin(tAcc * 2.1) * 0.25; }
+  updateStatus(cp.x, cp.z);
+  if (xr) { wallT += dt; if (wallT > 0.3) { wallT = 0; const q = { x: cp.x, z: cp.z }; collide(q); if (Math.hypot(q.x - cp.x, q.z - cp.z) > 0.03) { if (navigator.vibrate) navigator.vibrate(50); $('s1').textContent = 'You’re stepping through a wall. Back up onto the path.'; lastS = ''; } } }
+  const fl = Math.hypot(fw.x, fw.z) || 1; drawMap(cp.x, cp.z, fw.x / fl, fw.z / fl);
+  if (mode === 'cardboard') stereo.render(scene, camera); else renderer.render(scene, camera);
+}
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); stereo.setSize(innerWidth, innerHeight); });
+
+/* ---------- boot ---------- */
+function boot(d) {
+  if (d && d.S) Object.assign(S, d.S);
+  if (!S.locked) S.N = Math.max(1, fitN());
+  syncUI(); build(); resetPlayer();
+  if (d && d.p) { player.x = d.p.x; player.z = d.p.z; player.yaw = d.p.yaw; }
+  renderer.setAnimationLoop(tick);
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ S: { ...S }, p: { x: player.x, z: player.z, yaw: player.yaw } }));
+hot && hot.ready ? hot.ready(boot) : boot((hot && hot.data) || {});
+}
+</script>
+</body>
+</html>
